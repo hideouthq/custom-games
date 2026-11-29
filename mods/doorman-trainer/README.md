@@ -6,4 +6,4 @@ The adapter builds the upstream project unchanged. Its Windows launcher and inst
 
 ## Updating
 
-Dependabot checks the submodule weekly and proposes a new commit for review. Review the upstream diff, license and manifest, and copy a changed manifest to `gameplay/mod.json`; the build refuses a staged manifest that differs from it. Run `python3 scripts/modes.py build doorman-trainer`, host the build and join from a clean guest installation, then publish a new feed sequence. Merging a pin alone does not update the live feed.
+Dependabot checks the submodule weekly and proposes a new commit for review. Review the upstream diff, license and manifest, and copy a changed manifest to `gameplay/mod.json`; the build refuses a staged manifest that differs from it. Run `python3 scripts/modes.py build doorman-trainer`, launch it solo from a clean installation and play a drill, then publish a new feed sequence. Merging a pin alone does not update the live feed.
