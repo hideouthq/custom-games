@@ -368,7 +368,11 @@ def test() -> None:
                 "SteamAppId": "0", "SteamGameId": "0", "WINEDEBUG": "-all"})
     report = folder / "modlock_tests.xml"
     report.unlink(missing_ok=True)
-    run([proton, "run", folder / "modlock_tests.exe", "--gtest_filter=" + ":".join(f"{suite}.*" for suite in suites),
+    # Proton's desktop never starts without a display, and the tests then wait on it forever.
+    display = [] if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") else ["xvfb-run", "-a"]
+    if display and not shutil.which("xvfb-run"):
+        raise RuntimeError("Native tests need a display under Proton. Run them from a desktop session or install xvfb-run")
+    run([*display, proton, "run", folder / "modlock_tests.exe", "--gtest_filter=" + ":".join(f"{suite}.*" for suite in suites),
          f"--gtest_output=xml:{report.name}"], cwd=folder, log="native-tests.log", env=env)
     if not report.is_file():
         raise RuntimeError(f"Native test process returned without producing {report}")
