@@ -1,11 +1,11 @@
 {
   "upstream": "https://github.com/hideouthq/modlock.git",
-  "revision": "7cc23db8d1d7879005196d3395ff807f2bfcc1da",
-  "version": "7cc23db-hideout.1",
+  "revision": "456659dc801226cdc26387ee1b27b648ef4d65f1",
+  "version": "456659d-hideout.1",
   "files": {
-    "modlock-linux-amd64": "6e69ebbac57d152484eee6daec7606c8e62225f0b284c542ce93db1ee992643f",
-    "modlock-windows-amd64.exe": "dbb200554a6d33799199ea1537dbe9c7cf58583ff2669c8b856db7297f3c57f3",
-    "modlock-host-windows-x64.zip": "a3f5a3deb0d6e084d7b967f930351954dcb32ce3eb75e5317b6eddc34d8c7d8a"
+    "modlock-linux-amd64": "5bfae77bf60ad7fc48dbef40e61c6dfad0a049c05fb3d476eeb8efe34f9ed322",
+    "modlock-windows-amd64.exe": "66c71b8974dbbcfa1857e6ef1a455e37ddb0a25b60da4dead5f7a8cebb9f2b43",
+    "modlock-host-windows-x64.zip": "8694f2b18cf077092390171458f6c82fc0bff1592380c0a5f1ac0cf16a49fd9a"
   },
   "toolchains": [
     {
