@@ -31,8 +31,10 @@ def export(mode: Path, folder: Path) -> None:
             files.extractall(folder, filter="data")
 
 
-def run(mode: Path, verb: str, options: list[str], stage: Callable[[Path], Path] | None = None) -> None:
-    """stage(folder) adapts the exported revision and returns the folder holding the mod.json to build."""
+def run(mode: Path, verb: str, options: list[str], stage: Callable[[Path], Path] | None = None,
+        test: Callable[[Path], None] | None = None) -> None:
+    """stage(folder) adapts the exported revision and returns the folder holding the mod.json to build.
+    test(folder) checks the adapted revision when the verb is test."""
     name = mode.name
     if not (mode / "upstream/.git").exists():
         raise ValueError(f"Run git submodule update --init mods/{name}/upstream")
@@ -60,6 +62,8 @@ def run(mode: Path, verb: str, options: list[str], stage: Callable[[Path], Path]
                 raise ValueError("Expected the compiled gameplay")
             if manifest.get("map", "").startswith("hl_") and not (built / "maps" / f"{manifest['map']}.vpk").is_file():
                 raise ValueError("Expected the declared map")
+            if test:
+                test(folder)
             return
         shutil.copy2(folder / "LICENSE", built / "LICENSE")
         if verb == "play":
@@ -73,9 +77,10 @@ def run(mode: Path, verb: str, options: list[str], stage: Callable[[Path], Path]
         shutil.copytree(built, output)
 
 
-def main(mode: Path, title: str, stage: Callable[[Path], Path] | None = None) -> None:
+def main(mode: Path, title: str, stage: Callable[[Path], Path] | None = None,
+         test: Callable[[Path], None] | None = None) -> None:
     verb, *options = sys.argv[1:] or ["build"]
     try:
-        run(mode, verb, options, stage)
+        run(mode, verb, options, stage, test)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f"{title}: {error}")

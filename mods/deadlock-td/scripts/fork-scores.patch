@@ -1,5 +1,5 @@
 diff --git a/components/scores/leaderboard_manager.ts b/components/scores/leaderboard_manager.ts
-index 26bed99..940f3a6 100644
+index 26bed99..6eb54f0 100644
 --- a/components/scores/leaderboard_manager.ts
 +++ b/components/scores/leaderboard_manager.ts
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index 26bed99..940f3a6 100644
    type BoardPage,
    type BoardWindow,
    log,
-@@ -8,6 +9,16 @@ import {
+@@ -8,6 +9,23 @@ import {
    reportScore,
  } from 'modlock'
  
@@ -22,10 +22,26 @@ index 26bed99..940f3a6 100644
 +  return players().find((conn) => conn.player.slot === player.slot)
 +}
 +
++function beats(
++  best: { wave: number; kills: number },
++  than: { wave: number; kills: number } | undefined,
++) {
++  return !than || best.wave > than.wave || (best.wave === than.wave && best.kills > than.kills)
++}
++
  import {
    BOARD_CREEPS_SLAIN,
    BOARD_HIGHEST_WAVE,
-@@ -59,7 +70,7 @@ export class LeaderboardManager {
+@@ -53,13 +71,16 @@ export class LeaderboardManager {
+   readonly submittedSlots = new Set<number>()
+   readonly reportedBestBySlot = new Map<number, { wave: number; kills: number }>()
+   readonly reportedKillsBySlot = new Map<number, number>()
++  /** Scores sent and not yet answered; the reported maps hold only what the backend accepted. */
++  private readonly sendingBestBySlot = new Map<number, { wave: number; kills: number }>()
++  private readonly sendingKillsBySlot = new Map<number, number>()
+   reportSeq = 0
+   lastReportAccepted: boolean | undefined = undefined
+   acceptedReportsCount = 0
    readonly sessionBestBySlot = new Map<number, { wave: number; kills: number }>()
    private readonly boardCache = new Map<
      string,
@@ -34,12 +50,37 @@ index 26bed99..940f3a6 100644
    >()
  
    constructor(options?: LeaderboardOptions) {
-@@ -222,45 +233,50 @@ export class LeaderboardManager {
+@@ -77,6 +98,8 @@ export class LeaderboardManager {
+     this.submittedSlots.clear()
+     this.reportedBestBySlot.clear()
+     this.reportedKillsBySlot.clear()
++    this.sendingBestBySlot.clear()
++    this.sendingKillsBySlot.clear()
+     this.reportSeq = 0
+     this.boardCache.clear()
+   }
+@@ -198,8 +221,9 @@ export class LeaderboardManager {
+       rankedEligible: this.rankedEligible,
+       isProbeMode: this.isProbeMode,
+       requireProgressOnWave1: opts?.requireProgressOnWave1 ?? false,
+-      prevBest: this.reportedBestBySlot.get(player.slot),
+-      prevReportedKills: this.reportedKillsBySlot.get(player.slot),
++      prevBest: this.sendingBestBySlot.get(player.slot) ?? this.reportedBestBySlot.get(player.slot),
++      prevReportedKills:
++        (this.reportedKillsBySlot.get(player.slot) ?? 0) + (this.sendingKillsBySlot.get(player.slot) ?? 0),
+     })
+     if (
+       !decision.eligible ||
+@@ -222,45 +246,61 @@ export class LeaderboardManager {
        })
      }
  
 -    let waveAccepted = true
 -    let creepsAccepted = true
+-    if (decision.shouldReportWave) {
+-      this.reportedBestBySlot.set(player.slot, {
+-        wave: decision.waveScore,
+-        kills: decision.safeKills,
 +    const conn = connectionOf(player)
 +    const enrolled = conn && bindScorePlayer(conn)
 +    let pending = 0
@@ -57,38 +98,43 @@ index 26bed99..940f3a6 100644
 +    if (!enrolled) {
 +      this.lastReportAccepted = false
 +    }
-     if (decision.shouldReportWave) {
-       this.reportedBestBySlot.set(player.slot, {
-         wave: decision.waveScore,
-         kills: decision.safeKills,
++    const slot = player.slot
++    const runId = this.runId
++    if (enrolled && decision.shouldReportWave) {
++      const best = { wave: decision.waveScore, kills: decision.safeKills }
++      this.sendingBestBySlot.set(slot, best)
++      pending += 1
++      const done = (error?: string) => {
++        if (runId === this.runId) {
++          if (this.sendingBestBySlot.get(slot) === best) this.sendingBestBySlot.delete(slot)
++          if (!error && beats(best, this.reportedBestBySlot.get(slot))) this.reportedBestBySlot.set(slot, best)
++        }
++        settle(error)
++      }
++      reportScore(enrolled, this.primaryBoard, decision.waveScore, done, {
++        tiebreak: decision.tiebreak,
++        key: `${runId}-w-${slot}-${decision.waveScore}-${decision.safeKills}`,
        })
 -      waveAccepted = reportScore(
 -        player,
 -        this.primaryBoard,
 -        decision.waveScore,
 -        {
-+      if (enrolled) {
-+        pending += 1
-+        reportScore(enrolled, this.primaryBoard, decision.waveScore, settle, {
-           tiebreak: decision.tiebreak,
-           key: `${this.runId}-w-${player.slot}-${decision.waveScore}-${decision.safeKills}`,
+-          tiebreak: decision.tiebreak,
+-          key: `${this.runId}-w-${player.slot}-${decision.waveScore}-${decision.safeKills}`,
 -        },
 -      )
-+        })
-+      }
      }
-     if (decision.creepsDelta >= 1) {
+-    if (decision.creepsDelta >= 1) {
++    if (enrolled && decision.creepsDelta >= 1) {
        this.reportSeq += 1
-       this.reportedKillsBySlot.set(player.slot, decision.safeKills)
+-      this.reportedKillsBySlot.set(player.slot, decision.safeKills)
 -      creepsAccepted = reportScore(
 -        player,
 -        this.secondaryBoard,
 -        decision.creepsDelta,
 -        {
-+      if (enrolled) {
-+        pending += 1
-+        reportScore(enrolled, this.secondaryBoard, decision.creepsDelta, settle, {
-           key: `${this.runId}-c-${player.slot}-${this.reportSeq}`,
+-          key: `${this.runId}-c-${player.slot}-${this.reportSeq}`,
 -        },
 -      )
 -    }
@@ -97,8 +143,19 @@ index 26bed99..940f3a6 100644
 -    this.lastReportAccepted = accepted
 -    if (accepted) {
 -      this.acceptedReportsCount += 1
-+        })
++      const delta = decision.creepsDelta
++      this.sendingKillsBySlot.set(slot, (this.sendingKillsBySlot.get(slot) ?? 0) + delta)
++      pending += 1
++      const done = (error?: string) => {
++        if (runId === this.runId) {
++          this.sendingKillsBySlot.set(slot, (this.sendingKillsBySlot.get(slot) ?? 0) - delta)
++          if (!error) this.reportedKillsBySlot.set(slot, (this.reportedKillsBySlot.get(slot) ?? 0) + delta)
++        }
++        settle(error)
 +      }
++      reportScore(enrolled, this.secondaryBoard, delta, done, {
++        key: `${runId}-c-${slot}-${this.reportSeq}`,
++      })
      }
  
      this.boardCache.clear()
@@ -108,7 +165,7 @@ index 26bed99..940f3a6 100644
      )
      return true
    }
-@@ -338,15 +354,22 @@ export class LeaderboardManager {
+@@ -338,15 +378,22 @@ export class LeaderboardManager {
      window: BoardWindow,
      now: number,
      limit = 10,
