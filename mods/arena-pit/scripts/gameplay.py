@@ -52,7 +52,7 @@ def main(verb, *options):
             print(f"Watching the staged project in {folder}", flush=True)
             subprocess.run(runtime.command(folder, "dev", *options), check=True)
             return
-        subprocess.run(runtime.command(folder, "build"), check=True)
+        subprocess.run(runtime.command(folder, "build", "--release"), check=True)
         built = folder / "build"
         if verb == "test":
             manifest = json.loads((built / "mod.json").read_text())
