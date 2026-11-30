@@ -1,0 +1,183 @@
+diff --git a/menu/controls.js b/menu/controls.js
+index 39d67c8..c3765e9 100644
+--- a/menu/controls.js
++++ b/menu/controls.js
+@@ -158,7 +158,8 @@ function ParryTrainerBindDrainWarning(controls, nativeMode) {
+     function draw() {
+         if (box.IsValid()) box.SetHasClass('cast_failed', draining && !nativeBox.BHasClass('cast_failed'));
+     }
+-    $.RegisterEventHandler('StyleClassesChanged', nativeBox, draw);
++    // A handler on the native box would outlive this layout and crash the game once it fires.
++    $.RegisterForUnhandledEvent('CitadelHudUpdate', draw);
+     if (nativeMode) {
+         Modlock.route('draining', function (active) { draining = active === true; draw(); });
+         return;
+diff --git a/menu/controls.test.cjs b/menu/controls.test.cjs
+index 6a76c16..a22f344 100644
+--- a/menu/controls.test.cjs
++++ b/menu/controls.test.cjs
+@@ -151,11 +151,11 @@ test('the stillness warning yields to native ability warnings and ignores unrela
+     const parent = { FindChildTraverse: () => nativeBox };
+     const host = { BLoadLayout: () => true, FindChildTraverse: () => box };
+     hud.$.CreatePanel = () => host;
+-    hud.$.RegisterForUnhandledEvent = (_, callback) => { onSignal = callback; };
+-    hud.$.RegisterEventHandler = (_, target, callback) => {
+-        assert.equal(target, nativeBox);
+-        onNativeChange = callback;
++    hud.$.RegisterForUnhandledEvent = (event, callback) => {
++        if (event === 'CitadelHudUpdate') onNativeChange = callback;
++        else onSignal = callback;
+     };
++    hud.$.RegisterEventHandler = () => assert.fail('a handler on a HUD panel outlives the trainer layout');
+     hud.ParryTrainerBindDrainWarning({ GetParent: () => parent });
+     onSignal('ParryTrainer.DrainOn');
+     assert.equal(displayed, true);
+@@ -1655,19 +1655,26 @@ test('native HUD hides the local development frame and restores each panel on un
+     const panel = () => ({ style: {}, IsValid: () => true });
+     const units = panel(), badge = { ...panel(), BHasClass: c => c === 'Stunned' };
+     const player = { ...panel(), BHasClass: () => false };
+-    const indicators = { ...panel(), Children: () => [badge, player] };
++    const impacts = [badge, player];
++    const indicators = { ...panel(), Children: () => impacts };
+     const damage = panel(), frame = panel(), trainer = panel();
+     damage.style.visibility = 'visible';
+     const lookup = { unit_indicators_v2: units, HudEventIndicatorsPanel: indicators, damage_impact: damage,
+         ModlockUi_modlock: frame, ModlockUi_parry_trainer: trainer };
+     const game = { ...panel(), FindChildTraverse: id => lookup[id] };
+-    let tick, canceled, restyled, enabled = new Set();
++    let tick, canceled, hudUpdate, unregistered = 0, enabled = new Set();
+     hud.$ = {
+         Schedule: (_, cb) => { tick = cb; return 1; }, CancelScheduled: id => { canceled = id; },
+-        RegisterEventHandler(name, parent, cb) {
+-            assert.equal(name, 'StyleClassesChanged');
+-            assert.equal(parent, indicators);
+-            restyled = cb;
++        RegisterEventHandler() { assert.fail('a handler on a HUD panel outlives the trainer layout'); },
++        RegisterForUnhandledEvent(name, cb) {
++            assert.equal(name, 'CitadelHudUpdate');
++            hudUpdate = cb;
++            return 7;
++        },
++        UnregisterForUnhandledEvent(name, id) {
++            assert.equal(name, 'CitadelHudUpdate');
++            assert.equal(id, 7);
++            unregistered++;
+         },
+     };
+     hud.ParryTrainerIsActive = () => true;
+@@ -1679,16 +1686,17 @@ test('native HUD hides the local development frame and restores each panel on un
+     assert.equal(units.style.visibility, 'collapse');
+     assert.equal(badge.style.visibility, 'collapse');
+     assert.equal(player.style.visibility, undefined);
+-    // A new native impact must be hidden on its first style pass, before the next timer tick.
++    // A new native impact must be hidden on the next HUD update, before the next timer tick.
+     const impact = { ...badge, style: {}, paneltype: 'CitadelHudEventIndicator' };
+     const disarmed = { ...player, style: {}, paneltype: 'CitadelHudEventIndicator' };
+-    restyled(disarmed);
+-    restyled(impact);
++    impacts.push(disarmed, impact);
++    hudUpdate();
+     assert.equal(impact.style.visibility, 'collapse');
+     assert.equal(disarmed.style.visibility, undefined);
+     impact.BHasClass = () => false;
+-    restyled(impact);
++    hudUpdate();
+     assert.equal(impact.style.visibility, null);
++    impacts.splice(2);
+     const replacement = panel();
+     lookup.ModlockUi_modlock = replacement;
+     time += 1000;
+@@ -1699,22 +1707,21 @@ test('native HUD hides the local development frame and restores each panel on un
+     assert.equal(badge.style.visibility, null);
+     assert.equal(units.style.visibility, null);
+     const shown = { ...badge, style: {}, paneltype: 'CitadelHudEventIndicator' };
+-    restyled(shown);
++    impacts.push(shown);
++    hudUpdate();
+     assert.equal(shown.style.visibility, undefined);
+     restore();
++    assert.equal(unregistered, 1);
+     enabled.clear();
+-    restyled(shown);
++    hudUpdate();
+     assert.equal(shown.style.visibility, undefined);
+     assert.equal(replacement.style.visibility, null);
+     assert.equal(damage.style.visibility, 'visible');
+     assert.equal(canceled, 1);
+-    const stale = restyled;
+     const unloadAgain = hud.ParryTrainerGuardRetailHud(game);
+-    stale(shown);
+-    assert.equal(shown.style.visibility, undefined);
+-    restyled(shown);
+     assert.equal(shown.style.visibility, 'collapse');
+     unloadAgain();
++    assert.equal(unregistered, 2);
+     assert.equal(shown.style.visibility, null);
+ });
+ 
+diff --git a/native/retail-hud.js b/native/retail-hud.js
+index bd0e28e..09175ee 100644
+--- a/native/retail-hud.js
++++ b/native/retail-hud.js
+@@ -19,23 +19,21 @@ function ParryTrainerGuardRetailHud(game) {
+         if (!changed.has(panel) || visibility !== 'collapse') changed.set(panel, visibility || null);
+         if (visibility !== 'collapse') panel.style.visibility = 'collapse';
+     }
+-    function watchIndicators(next) {
+-        if (next === indicators) return;
+-        indicators = next;
+-        if (indicators) {
+-            // Deadlock adds Stunned to the new impact as its native animation starts.
+-            // The class change reaches the parent before the label's first layout and paint.
+-            $.RegisterEventHandler('StyleClassesChanged', indicators, function (impact) {
+-                if (indicators !== next || impact.paneltype !== 'CitadelHudEventIndicator') return;
+-                if (impact.BHasClass('Stunned') && !ParryTrainerPreset.get('parried')) {
+-                    hide(impact);
+-                } else if (changed.has(impact)) {
+-                    var original = changed.get(impact);
+-                    changed.delete(impact);
+-                    restore(impact, original);
+-                }
+-            });
+-        }
++    // Deadlock adds Stunned to a new impact as its native animation starts, so each HUD
++    // update checks the impacts rather than waiting for the next refresh. A handler on
++    // the HUD's own panels would outlive this layout and crash the game once it fires.
++    function restyleImpacts() {
++        if (!indicators || !indicators.IsValid()) return;
++        indicators.Children().forEach(function (impact) {
++            if (impact.paneltype !== 'CitadelHudEventIndicator') return;
++            if (impact.BHasClass('Stunned') && !ParryTrainerPreset.get('parried')) {
++                hide(impact);
++            } else if (changed.has(impact)) {
++                var original = changed.get(impact);
++                changed.delete(impact);
++                restore(impact, original);
++            }
++        });
+     }
+     function refresh() {
+         if (!game.IsValid()) return;
+@@ -45,7 +43,7 @@ function ParryTrainerGuardRetailHud(game) {
+             var gameplay = game.FindChildTraverse('gameplay_hud');
+             if (gameplay) panels = panels.concat(gameplay.FindChildrenWithClassTraverse('action_upgrade'));
+             units = game.FindChildTraverse('unit_indicators_v2');
+-            watchIndicators(game.FindChildTraverse('HudEventIndicatorsPanel'));
++            indicators = game.FindChildTraverse('HudEventIndicatorsPanel');
+             announcements = game.FindChildTraverse('ToastManager');
+         }
+         var hidden = new Set(panels);
+@@ -69,10 +67,12 @@ function ParryTrainerGuardRetailHud(game) {
+         hidden.forEach(hide);
+         timer = $.Schedule(0.1, refresh);
+     }
++    var hudUpdate = $.RegisterForUnhandledEvent('CitadelHudUpdate', restyleImpacts);
+     refresh();
+     return function () {
+         if (timer !== undefined) $.CancelScheduled(timer);
+-        watchIndicators(null);
++        $.UnregisterForUnhandledEvent('CitadelHudUpdate', hudUpdate);
++        indicators = null;
+         changed.forEach(function (original, panel) { restore(panel, original); });
+         changed.clear();
+     };

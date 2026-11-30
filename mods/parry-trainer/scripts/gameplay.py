@@ -3,6 +3,7 @@
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+import subprocess
 import sys
 
 MODE = Path(__file__).resolve().parents[1]
@@ -11,6 +12,9 @@ import community
 
 
 def stage(folder: Path) -> Path:
+    # Handlers upstream puts on the game's HUD panels outlive the trainer's layout, and the game
+    # crashes when one fires after the trainer ends.
+    subprocess.run(["git", "apply", str(MODE / "scripts/hud-handlers.patch")], cwd=folder, check=True)
     # Upstream's bin/hyperline assembles the project: the shared modules, the native menu, the
     # persistence schema and the quiet-melee definitions. Reuse its stage() and build with the fork.
     sys.path.insert(0, str(folder / "bin"))
