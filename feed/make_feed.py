@@ -36,6 +36,9 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f]")
 HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 PLACEHOLDER = re.compile(r"\{([a-z0-9_-]{1,16})\}")
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+# A home folder in a built file names whoever built it, as a bundler's module comment once did.
+LOCAL_PATH = re.compile(rb"(?<![A-Za-z0-9])/(?:home|Users)/[^/\s\"'<>\\]+/|\b[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)"
+                        + (b"|" + re.escape(str(Path.home()).encode()) + rb"[/\\]" if len(Path.home().parts) > 1 else b""))
 
 SOURCE_FIELDS = {"modlock", "cli", "host", "platform", "renderer", "modes"}
 UPSTREAM_FIELDS = {"url", "file", "sha256"}
@@ -232,6 +235,16 @@ def regular_files(folder, top):
     return names
 
 
+def refuse_local_paths(folder, names):
+    for name in names:
+        with (folder / name).open("rb") as source:
+            tail = b""
+            while chunk := source.read(1024 * 1024):
+                if found := LOCAL_PATH.search(tail + chunk):
+                    raise Problem(f"{folder / name} holds the local path {found.group().decode(errors='replace')}, which would name its builder")
+                tail = chunk[-256:]
+
+
 def package_lists(folder):
     manifest = read_manifest(folder)
     required = ["mod.json", relative_file(folder, manifest["entry"])]
@@ -254,6 +267,7 @@ def package_lists(folder):
         if content:
             content.append("LICENSE")
     refuse_links(folder / name for name in [*host, *content])
+    refuse_local_paths(folder, sorted({*host, *content}))
     return host, sorted(content)
 
 
@@ -373,7 +387,10 @@ def source_problems(source, source_dir, schemes):
         problems.append("source: needs a platform folder")
     if text_field(source, "renderer"):
         renderer = resolve(source_dir, source["renderer"])
-        problems += [f"renderer: {renderer / name} is missing or is not a file" for name in RENDERER_FILES if not (renderer / name).is_file() or (renderer / name).is_symlink()]
+        missing = [f"renderer: {renderer / name} is missing or is not a file" for name in RENDERER_FILES if not (renderer / name).is_file() or (renderer / name).is_symlink()]
+        problems += missing
+        if not missing:
+            refuse_local_paths(renderer, RENDERER_FILES)
     else:
         problems.append("source: needs a renderer folder")
     modes = source.get("modes")

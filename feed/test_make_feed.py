@@ -179,6 +179,17 @@ class FeedTests(Fixture):
         (self.dir / "plain/data").symlink_to(self.dir)
         self.assert_refused(self.publish(), "is a symbolic link")
 
+    def test_a_file_naming_its_builders_home_folder_is_refused(self):
+        for leak in ("// ../../home/someone/code/cache/index.js", 'load("C:\\\\Users\\\\someone\\\\cache")', "/Users/someone/cache",
+                     f"{Path.home()}/cache"):
+            with self.subTest(leak=leak):
+                write(self.dir / "rich/data/areas.yaml", f"areas\n{leak}\n")
+                self.assert_refused(self.publish(), f"{self.dir / 'rich/data/areas.yaml'} holds the local path")
+
+    def test_a_url_that_only_looks_like_a_home_folder_is_kept(self):
+        write(self.dir / "rich/data/areas.yaml", "see https://example.com/home/page/ and https://example.com/Users/list/\n")
+        self.published()
+
     def test_an_entry_outside_the_build_folder_is_refused(self):
         built_mod(self.dir / "plain", "plain-mode", entry="../secret.js")
         self.assert_refused(self.publish(), "is not a path inside the folder")
